@@ -20,10 +20,22 @@ shows "Could not read the event data". The Unity editor has no such limit, so th
 only shows in the client.
 
 The booth cannot be changed after submission, so `generate.py` cuts the feed down to
-`BUDGET` (16000) and refuses to publish anything longer. Every event is kept. What
-gives way, in order, is listed in `SHED`; descriptions get whatever room is left and
-are sent only if each can have at least `MIN_DESCRIPTION` characters. The workflow log
-says what was left out of each run.
+`BUDGET` (16000) and refuses to publish anything longer. Every event is kept, and
+each is cut to the same upper bound on its length: the largest bound at which the
+whole feed fits (about 220 characters at 74 events). Events shorter than the bound
+are sent whole, which leaves more room for the others.
+
+Within an event the fields are sent by importance:
+
+1. The fields in `REQUIRED`, and the group (`gi` and `g`), are always sent, even
+   where they alone are longer than the bound.
+2. The fields in `OPTIONAL` are added in order while the event stays inside the
+   bound. One that does not fit is left out.
+3. The description is cut short, ending in `…`, to fill the room that is left. A
+   field listed after it is sent only where the description fits whole.
+
+To change what visitors see, reorder `OPTIONAL`. The workflow log gives the bound and
+how many events were sent with each field.
 
 `tools/feed_stats.py` reports a feed's length against the limit and what each key costs:
 
@@ -50,7 +62,7 @@ size limit; the viewer reads a missing key as empty.
 | `w` | weekdays, comma-joined; `Other` (or `""`) = irregular dates | `"Sat,Other"` |
 | `f` | frequency | `"毎週"` |
 | `o` | organizers | |
-| `g` | VRChat group URL, or the bare group id when URLs do not fit; the viewer hides the group row and its Open group button when this is missing | |
+| `g` | VRChat group URL, or the bare group id where the URL does not fit; the viewer hides the group row and its Open group button when this is missing | |
 | `gi` | VRChat group id; `""` = none | `"grp_05574648-…"` |
 | `x` | SNS URL | |
 | `c` | Discord invite | |
