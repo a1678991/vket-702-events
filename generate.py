@@ -19,6 +19,16 @@ COMMUNITY_URL = "https://vrc-ta-hub.com/api/v1/community/?format=json"
 EVENT_URL = "https://vrc-ta-hub.com/api/v1/event/?format=json"
 JST = timezone(timedelta(hours=9))
 SCHEMA_VERSION = 1
+
+# The booth hands the feed to its viewer through a built-in UI Text, which the
+# VRChat client limits to 16250 characters (UTF-16 code units). A longer feed
+# reaches the viewer cut off, fails to parse, and the board shows nothing, so
+# the feed is cut down to BUDGET before it is published. See README.md.
+TEXT_LIMIT = 16250
+BUDGET = 16000
+# Descriptions share whatever room is left; below this many characters each
+# they say too little to be worth showing, so none are sent.
+MIN_DESCRIPTION = 40
 # "Other" is the Hub's token for irregular dates; it can sit beside real days.
 WEEKDAYS = ("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Other")
 
@@ -84,6 +94,114 @@ def build_feed(communities, instances, now):
     return {"v": SCHEMA_VERSION, "u": now.strftime("%Y-%m-%d %H:%M"), "e": events}
 
 
+def utf16_len(value):
+    """Length as the client counts it: UTF-16 code units, so an emoji is 2."""
+    return len(value.encode("utf-16-le")) // 2
+
+
+def serialize(feed):
+    return json.dumps(feed, ensure_ascii=False, separators=(",", ":"))
+
+
+def slim(event):
+    """Drop what the viewer reads the same when it is missing: empty values,
+    the id it never uses, and any platform other than "PC"."""
+    out = {key: value for key, value in event.items() if value not in ("", 0) and key != "i"}
+    if out.get("p") != "PC":
+        out.pop("p", None)
+    return out
+
+
+def drop(*keys):
+    def step(event):
+        for key in keys:
+            event.pop(key, None)
+    return step
+
+
+def group_id_only(event):
+    """Replace the group URL with the bare group id. The viewer hides the group
+    row, and the Open group button on it, when "g" is empty, so "g" stays."""
+    if event.get("gi") and event.get("g", "").endswith(event["gi"]):
+        event["g"] = event["gi"]
+
+
+def sns_unless_alone(event):
+    """Drop the SNS link where the group already gives visitors a way in."""
+    if event.get("gi"):
+        event.pop("x", None)
+
+
+# What gives way, least important first, until the feed fits the budget.
+# Descriptions are not listed: they get the room that is left afterwards.
+SHED = (
+    ("Discord links", drop("c")),
+    ("SNS links of events with a group", sns_unless_alone),
+    ("group URLs (ids kept)", group_id_only),
+    ("SNS links", drop("x")),
+    ("hashtags", drop("h")),
+    ("groups", drop("g", "gi")),
+    ("organizers", drop("o")),
+    ("frequency", drop("f")),
+)
+
+
+def clip(value, limit):
+    if len(value) <= limit:
+        return value
+    return value[:limit - 1].rstrip() + "…"
+
+
+def with_descriptions(events, descriptions, limit):
+    out = []
+    for event, description in zip(events, descriptions):
+        event = dict(event)
+        if description and limit > 0:
+            event["s"] = clip(description, limit)
+        out.append(event)
+    return out
+
+
+def fit(feed, budget):
+    """Cut the feed down to budget UTF-16 code units.
+
+    Returns the feed to publish and a list of what was left out of it.
+    """
+    head = {key: value for key, value in feed.items() if key != "e"}
+    events = [slim(event) for event in feed["e"]]
+    descriptions = [event.pop("s", "") for event in events]
+
+    def size(candidate):
+        return utf16_len(serialize({**head, "e": candidate}))
+
+    left_out = []
+    for label, step in SHED:
+        if size(events) <= budget:
+            break
+        for event in events:
+            step(event)
+        left_out.append(label)
+    if size(events) > budget:
+        sys.exit(f"the feed does not fit in {budget} characters even without its optional fields")
+
+    # The longest description length at which every description still fits.
+    low, high = 0, max((len(d) for d in descriptions), default=0)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if size(with_descriptions(events, descriptions, middle)) <= budget:
+            low = middle
+        else:
+            high = middle - 1
+    longest = max((len(d) for d in descriptions), default=0)
+    if low < min(MIN_DESCRIPTION, longest):
+        low = 0
+        left_out.append("descriptions")
+    elif low < longest:
+        left_out.append(f"descriptions past {low} characters")
+
+    return {**head, "e": with_descriptions(events, descriptions, low)}, left_out
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("output", help="path of the JSON file to write")
@@ -94,10 +212,18 @@ def main():
     if not feed["e"]:
         sys.exit("refusing to publish an empty feed")
 
-    payload = json.dumps(feed, ensure_ascii=False, separators=(",", ":"))
+    full = utf16_len(serialize(feed))
+    feed, left_out = fit(feed, BUDGET)
+    payload = serialize(feed)
+    length = utf16_len(payload)
+    if length > BUDGET:
+        sys.exit(f"refusing to publish {length} characters: the budget is {BUDGET}")
+
     with open(args.output, "w", encoding="utf-8") as out:
         out.write(payload)
-    print(f"wrote {len(feed['e'])} events, {len(payload.encode('utf-8'))} bytes, to {args.output}")
+    print(f"wrote {len(feed['e'])} events, {length} of {BUDGET} characters "
+          f"({len(payload.encode('utf-8'))} bytes), to {args.output}")
+    print(f"complete feed: {full} characters; left out: {', '.join(left_out) or 'nothing'}")
 
 
 if __name__ == "__main__":
