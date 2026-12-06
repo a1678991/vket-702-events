@@ -66,11 +66,17 @@ size limit; the viewer reads a missing key as empty.
 | `gi` | VRChat group id; `""` = none | `"grp_05574648-…"` |
 | `x` | SNS URL | |
 | `c` | Discord invite | |
-| `h` | hashtag | `"#VRC_LT"` |
 | `s` | description, LF line breaks; ends in `…` when cut short | |
 | `p` | platform; sent only when it is `"PC"` | `"PC"` |
 | `k` | tags, comma-joined | `"tech,academic"` |
-| `nd` | next date, JST; `""` = none scheduled | `"2026-10-25"` |
+
+The viewer also reads two keys that the feed no longer sends, to leave room for
+descriptions:
+
+| Key | Meaning | Without it |
+|---|---|---|
+| `h` | hashtag, e.g. `"#VRC_LT"` | the Tag row is hidden |
+| `nd` | next date, JST, e.g. `"2026-10-25"` | the Next row reads "TBA" |
 
 Changing the schema breaks booths already placed in the Vket world, which cannot be
 updated after submission. Add keys rather than renaming or removing them.

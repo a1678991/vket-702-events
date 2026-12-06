@@ -16,7 +16,6 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 
 COMMUNITY_URL = "https://vrc-ta-hub.com/api/v1/community/?format=json"
-EVENT_URL = "https://vrc-ta-hub.com/api/v1/event/?format=json"
 JST = timezone(timedelta(hours=9))
 SCHEMA_VERSION = 1
 
@@ -37,8 +36,11 @@ BUDGET = 16000
 # exception: it is cut short to fill the room that is left, so what follows
 # it is sent only where the description is short enough to be sent whole.
 # "group-url" puts the URL beside the button if the event still has room.
-REQUIRED = ("n", "t", "d", "w", "f", "o", "p", "k", "nd")
-OPTIONAL = ("h", "s", "x", "c", "group-url")
+REQUIRED = ("n", "t", "d", "w", "f", "o", "p", "k")
+OPTIONAL = ("s", "x", "c", "group-url")
+# Two keys the viewer reads are not sent, so that the room goes to
+# descriptions: the hashtag ("h"), whose Tag row the viewer then hides, and
+# the next date ("nd"), whose Next row then reads "TBA" for every event.
 # A description cut to fewer characters than this says nothing; leave it out.
 MIN_DESCRIPTION = 16
 # "Other" is the Hub's token for irregular dates; it can sit beside real days.
@@ -64,22 +66,7 @@ def group_id(value):
     return value if value.startswith("grp_") else ""
 
 
-def next_dates(instances, today):
-    """Earliest upcoming date per community id, as "YYYY-MM-DD"."""
-    dates = {}
-    for instance in instances:
-        community_id = instance["community"]["id"]
-        date = instance["date"]
-        if date < today:
-            continue
-        if community_id not in dates or date < dates[community_id]:
-            dates[community_id] = date
-    return dates
-
-
-def build_feed(communities, instances, now):
-    today = now.strftime("%Y-%m-%d")
-    upcoming = next_dates(instances, today)
+def build_feed(communities, now):
     events = []
     for community in communities:
         weekdays = [day for day in (community.get("weekdays") or []) if day in WEEKDAYS]
@@ -96,11 +83,9 @@ def build_feed(communities, instances, now):
             "gi": group_id(community.get("group_id")),
             "x": text(community.get("sns_url")),
             "c": text(community.get("discord")),
-            "h": text(community.get("twitter_hashtag")),
             "s": text(community.get("description")),
             "p": text(community.get("platform")),
             "k": ",".join(tags),
-            "nd": upcoming.get(community["id"], ""),
         })
     events.sort(key=lambda event: (event["t"], event["n"]))
     return {"v": SCHEMA_VERSION, "u": now.strftime("%Y-%m-%d %H:%M"), "e": events}
@@ -241,7 +226,6 @@ def describe(feed, published):
     median = lengths[len(lengths) // 2] if lengths else 0
     return [
         f"  group: {count(sent, 'gi')} of {count(complete, 'gi')} ({urls} with the URL, the rest with the id in its place)",
-        f"  hashtag: {count(sent, 'h')} of {count(complete, 'h')}",
         f"  description: {count(sent, 's')} of {count(complete, 's')} ({whole} whole, median {median} characters)",
         f"  SNS link: {count(sent, 'x')} of {count(complete, 'x')}",
         f"  Discord link: {count(sent, 'c')} of {count(complete, 'c')}",
@@ -254,7 +238,7 @@ def main():
     args = parser.parse_args()
 
     now = datetime.now(JST)
-    feed = build_feed(fetch_json(COMMUNITY_URL), fetch_json(EVENT_URL), now)
+    feed = build_feed(fetch_json(COMMUNITY_URL), now)
     if not feed["e"]:
         sys.exit("refusing to publish an empty feed")
 
